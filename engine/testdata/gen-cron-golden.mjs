@@ -34,9 +34,15 @@ const rand = () => {
 const int = (lo, hi) => lo + Math.floor(rand() * (hi - lo + 1));
 const pick = (xs) => xs[Math.floor(rand() * xs.length)];
 
-// Zones whose future rules change between tzdata releases (Africa/Casablanca,
-// Asia/Gaza) are left out: Node's ICU and Go's zoneinfo ship different tzdata
-// versions, so they would test the data rather than the port.
+// Every occurrence in the corpus is in the past: `after` is drawn from
+// [FROM, SETTLED) and a case whose occurrence falls after SETTLED is dropped.
+// Node's ICU and Go's zoneinfo ship different tzdata versions, and upcoming
+// DST rules change at short notice (tzdata 2026f: Cuba skipped its 2026-11-01
+// fall back), so a future occurrence would test the data rather than the port.
+// Keep SETTLED at least a few months behind the day the corpus is generated.
+const FROM = Date.UTC(2016, 0, 1);
+const SETTLED = Date.UTC(2026, 0, 1);
+
 const timezones = [
   "UTC", "America/New_York", "Europe/London", "Europe/Berlin",
   "Australia/Lord_Howe", "Asia/Kolkata", "America/Santiago", "America/Havana",
@@ -92,15 +98,13 @@ function randomCron() {
   return [...seconds, minute, ...fields].join(" ");
 }
 
-// Instants around each zone's offset changes (DST) in 2025-2031, plus noise.
+// Instants around each zone's offset changes (DST) in [FROM, SETTLED), plus noise.
 function transitions(tz) {
   const fmt = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "longOffset" });
   const off = (ms) => fmt.formatToParts(ms).find((p) => p.type === "timeZoneName").value;
   const result = [];
-  const start = Date.UTC(2025, 0, 1);
-  const end = Date.UTC(2031, 0, 1);
-  let prev = off(start);
-  for (let t = start; t < end; t += 3_600_000) {
+  let prev = off(FROM);
+  for (let t = FROM; t < SETTLED; t += 3_600_000) {
     const o = off(t);
     if (o !== prev) {
       let lo = t - 3_600_000, hi = t;
@@ -120,7 +124,7 @@ function randomAfter(tz) {
     const offsets = [0, 1, -1, 1000, -1000, 60_000, -60_000, 1_800_000, -1_800_000, 3_600_000, -3_600_000, 5_400_000, -5_400_000, -86_400_000, -7_200_000];
     return mark + (rand() < 0.7 ? pick(offsets) : int(-2 * 86_400_000, 86_400_000));
   }
-  const t = Date.UTC(2024, 0, 1) + Math.floor(rand() * 8 * 365 * 86_400_000);
+  const t = FROM + Math.floor(rand() * (SETTLED - FROM));
   return rand() < 0.5 ? t - (t % 1000) : t;
 }
 
@@ -135,6 +139,7 @@ function compute(cron, tz, after) {
 const cases = [];
 const add = (cron, tz, after) => {
   const r = compute(cron, tz, after);
+  if (r.next !== null && Date.parse(r.next) > SETTLED) return null;
   cases.push({ cron, tz, after: new Date(after).toISOString(), next: r.next });
   return r.next;
 };
