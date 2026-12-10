@@ -2,9 +2,11 @@
 //
 // Adds:
 // - the "Workflows" header link (right after "Collections");
-// - the #/workflows page with the run-detail and "New Run" side panels.
+// - the #/workflows page with the run-detail and "New Run" side panels;
+// - the #/workflows/schedules page with the schedule side panel.
 
 import { pageWorkflows } from "./pageWorkflows";
+import { pageWorkflowSchedules } from "./pageWorkflowSchedules";
 
 document.head.appendChild(t.link({
     rel: "stylesheet",
@@ -19,3 +21,4 @@ app.store.headerLinks.splice(collectionsIndex + 1, 0, {
 });
 
 app.routes.superuserOnly("#/workflows", pageWorkflows);
+app.routes.superuserOnly("#/workflows/schedules", pageWorkflowSchedules);

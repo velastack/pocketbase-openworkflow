@@ -10,6 +10,7 @@ import {
     statusClass,
     statusLabel,
     toDisplayDatetime,
+    workflowTabs,
 } from "./workflowUtils";
 import "./workflowRunCreatePanel";
 import "./workflowRunDetailPanel";
@@ -212,6 +213,9 @@ export function pageWorkflows(route) {
                         replaceRun(run);
                         loadCounts();
                     },
+                    onschedule: (id) => {
+                        window.location.hash = "#/workflows/schedules?schedule=" + encodeURIComponent(id);
+                    },
                     onafterclose: () => {
                         // only clear if this is still the active run (avoids
                         // clobbering a parent/child navigation swap)
@@ -291,6 +295,7 @@ export function pageWorkflows(route) {
                     t.span({ className: "txt" }, "New Run"),
                 ),
             ),
+            workflowTabs("runs"),
             () =>
                 data.counts
                     ? t.div(

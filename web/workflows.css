@@ -9,8 +9,17 @@
    overriding the core .label.warning token. */
 .page-workflows,
 .workflow-run-detail-panel,
-.workflow-run-create-panel {
+.workflow-run-create-panel,
+.workflow-schedule-panel {
     --owPendingColor: #caa006;
+}
+
+/* Runs / Schedules switch under the page header */
+.page-workflows .ow-tabs {
+    margin-bottom: var(--smSpacing);
+}
+.page-workflows .ow-tabs .tab-item {
+    text-decoration: none;
 }
 .page-workflows .label.pending,
 .workflow-run-detail-panel .label.pending {
@@ -133,7 +142,8 @@
 /* ---------------------------------------------------------------- */
 /* Run-detail side panel                                            */
 /* ---------------------------------------------------------------- */
-.workflow-run-detail-panel .ow-detail-header {
+.workflow-run-detail-panel .ow-detail-header,
+.workflow-schedule-panel .ow-detail-header {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -141,12 +151,14 @@
 /* The flex/gap lives on an inner body wrapper (not on .modal-content) so the
    modal's sticky scroll-shadow ::before/::after pseudo-elements don't get
    counted as flex items and inflate the spacing after the header. */
-.workflow-run-detail-panel .ow-detail-body {
+.workflow-run-detail-panel .ow-detail-body,
+.workflow-schedule-panel .ow-detail-body {
     display: flex;
     flex-direction: column;
     gap: var(--smSpacing);
 }
-.workflow-run-detail-panel .ow-detail-loading {
+.workflow-run-detail-panel .ow-detail-loading,
+.workflow-schedule-panel .ow-detail-loading {
     padding: var(--smSpacing) 0;
 }
 
@@ -196,7 +208,28 @@
 /* ---------------------------------------------------------------- */
 /* Create-run side panel                                            */
 /* ---------------------------------------------------------------- */
-.workflow-run-create-panel .json-state {
+.workflow-run-create-panel .json-state,
+.workflow-schedule-panel .json-state {
     margin-left: 5px;
+}
+
+/* ---------------------------------------------------------------- */
+/* Schedules list and side panel                                    */
+/* ---------------------------------------------------------------- */
+.page-workflow-schedules .table .label {
+    white-space: nowrap;
+}
+.page-workflow-schedules .ow-row-actions {
+    width: 1%;
+    white-space: nowrap;
+    text-align: right;
+}
+.workflow-schedule-panel .ow-schedule-overview {
+    padding-bottom: var(--smSpacing);
+    border-bottom: 1px solid var(--surfaceAlt2Color);
+}
+.workflow-schedule-panel .ow-schedule-hint {
+    grid-column: 1 / -1;
+    font-size: var(--smFontSize);
 }
 

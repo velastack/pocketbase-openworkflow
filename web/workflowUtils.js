@@ -1,4 +1,4 @@
-// Shared helpers for the Workflows tab (list page + run-detail panel).
+// Shared helpers for the Workflows tab (runs and schedules pages + panels).
 // Status tone mapping follows the OpenWorkflow dashboard:
 // running=info, completed=success, failed=danger, canceled=neutral, and
 // pending=pending -- a workflows-local ".label" tone (see css/workflows.css)
@@ -134,4 +134,62 @@ export function startPolling(fn, interval) {
         stop();
         document.removeEventListener("visibilitychange", onVisibilityChange);
     };
+}
+
+// The Runs / Schedules switch shown under the header of both Workflows pages.
+export function workflowTabs(active) {
+    const tab = (key, href, label) =>
+        t.a(
+            { href, className: "tab-item" + (active === key ? " active" : "") },
+            t.span({ className: "txt" }, label),
+        );
+    return t.nav(
+        { className: "tabs-header ow-tabs", ariaLabel: "Workflows" },
+        tab("runs", "#/workflows", "Runs"),
+        tab("schedules", "#/workflows/schedules", "Schedules"),
+    );
+}
+
+// A schedule has no next run time while it is paused.
+export function isSchedulePaused(schedule) {
+    return !schedule?.nextRunAt;
+}
+
+// The next run of a schedule in the schedule's own time zone, the one its cron
+// expression is read in ("2026-12-11 09:00:00 CST"). Returns "" while paused.
+export function scheduleNextRun(schedule) {
+    if (isSchedulePaused(schedule)) {
+        return "";
+    }
+    try {
+        const parts = {};
+        new Intl.DateTimeFormat("en-US", {
+            timeZone: schedule.timezone,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hourCycle: "h23",
+            timeZoneName: "short",
+        }).formatToParts(new Date(schedule.nextRunAt)).forEach((part) => (parts[part.type] = part.value));
+        return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second} ${parts.timeZoneName}`;
+    } catch (_) {
+        // a time zone this browser doesn't know
+        return fmtDate(schedule.nextRunAt);
+    }
+}
+
+// Whether the text of a JSON input is empty (no payload) or valid JSON.
+export function isValidStringifiedJSON(val) {
+    if (val === "") {
+        return true;
+    }
+    try {
+        JSON.parse(val);
+        return true;
+    } catch (_) {
+        return false;
+    }
 }

@@ -26,7 +26,10 @@ The workflow database is quiesced during PocketBase backups, so the copy in the 
 
 ## Superuser UI
 
-The **Workflows** header link shows run counts by status and a filterable, paginated runs list with auto-refresh. It also has a run detail panel (payloads, steps, child runs and cancel) and a **New Run** form.
+The **Workflows** header link has two tabs:
+
+- **Runs** shows run counts by status and a filterable, paginated runs list with auto-refresh. It also has a run detail panel (payloads, steps, child runs, the run's schedule and cancel) and a **New Run** form.
+- **Schedules** lists the recurring schedules with their cron expression, time zone and next run. A schedule opens in a side panel to edit, pause or resume, or delete it, and **New Schedule** creates one. The server validates the cron expression and the time zone.
 
 The UI is a PocketBase UI extension. Its source is in `web/`, and `ui/` holds the bundled output that gets embedded into the binary. Rebuild it after changing `web/`:
 
