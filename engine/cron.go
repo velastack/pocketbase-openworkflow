@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	// Embed the IANA database so schedule timezones resolve even on hosts
 	// without /usr/share/zoneinfo (e.g. scratch/distroless containers).
@@ -33,6 +34,10 @@ const cronLoopLimit = 10000
 // cronMaxFieldValues mirrors cron-parser's MAX_FIELD_VALUES.
 const cronMaxFieldValues = 256
 
+// cronMaxExpressionLength mirrors cron-parser's MAX_EXPRESSION_LENGTH, which
+// counts UTF-16 code units (a JavaScript string's length).
+const cronMaxExpressionLength = 1024
+
 // daysInMonthMax mirrors cron-parser's DAYS_IN_MONTH (February as 29).
 var daysInMonthMax = [12]int{31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
 
@@ -40,8 +45,8 @@ var (
 	// hashedValuePattern is OpenWorkflow's /\bH\b/i check: schedules must not use
 	// cron-parser's randomized H values.
 	hashedValuePattern = regexp.MustCompile(`(?i)\bH\b`)
-	aliasPattern       = regexp.MustCompile(`(?i)[a-z]{3}`)
-	nthSeparators      = regexp.MustCompile(`[,\-/]`)
+	aliasPattern       = regexp.MustCompile(`[A-Za-z]{3}`)
+	nthSeparators      = regexp.MustCompile(`[,\-/L]`)
 
 	monthAliases = map[string]int{
 		"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
@@ -146,6 +151,9 @@ func parseSchedule(cron, timezone string) (*cronSchedule, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(utf16.Encode([]rune(cron))) > cronMaxExpressionLength {
+		return nil, fmt.Errorf("cron expression too long, expected at most %d characters: %w", cronMaxExpressionLength, errInvalidSchedule)
+	}
 	if len(atoms) == 5 {
 		atoms = append([]string{"0"}, atoms...)
 	}
@@ -209,10 +217,15 @@ func parseCronFields(raw []string) (*cronSchedule, error) {
 	}
 	s.nthDayOfWeek = nth
 
-	// CronFieldCollection: an explicit day of month that can never occur.
-	if len(monthValues) == 1 && !s.dayOfMonth.hasLast && s.dayOfWeek.wildcard {
+	// CronFieldCollection: an explicit day of month that can never occur. With
+	// several months, the smallest day has to fit in at least one of them.
+	if !s.dayOfMonth.hasLast && s.dayOfWeek.wildcard {
+		longestMonth := 0
+		for _, m := range monthValues {
+			longestMonth = max(longestMonth, daysInMonthMax[m.num-1])
+		}
 		first, ok := jsParseInt(cronValueString(s.dayOfMonth.values[0]))
-		if !ok || first > daysInMonthMax[monthValues[0].num-1] {
+		if !ok || first > longestMonth {
 			return nil, errors.New("invalid explicit day of month definition")
 		}
 	}
@@ -226,7 +239,7 @@ func parseNthDay(val string) (string, int, error) {
 		return atoms[0], 0, nil
 	}
 	if nthSeparators.MatchString(val) {
-		return "", 0, errors.New("day of week # is incompatible with , - and /")
+		return "", 0, errors.New("day of week # is incompatible with , - / and L")
 	}
 	nth, err := strconv.ParseFloat(atoms[len(atoms)-1], 64)
 	if len(atoms) > 2 || err != nil || nth != math.Trunc(nth) || nth < 1 || nth > 5 {
@@ -247,27 +260,26 @@ func parseCronField(unit cronUnit, value, rawValue string) (cronField, error) {
 func parseCronValues(unit cronUnit, value string) ([]cronValue, error) {
 	c := cronFieldConstraints[unit]
 	if unit == unitMonth || unit == unitDayOfWeek {
-		var aliasErr error
-		value = aliasPattern.ReplaceAllStringFunc(value, func(match string) string {
-			lower := strings.ToLower(match)
-			if n, ok := monthAliases[lower]; ok {
-				return strconv.Itoa(n)
-			}
-			if n, ok := dayOfWeekAliases[lower]; ok {
-				return strconv.Itoa(n)
-			}
-			aliasErr = fmt.Errorf("cannot resolve alias %q", lower)
-			return match
-		})
-		if aliasErr != nil {
-			return nil, aliasErr
+		var err error
+		if value, err = replaceCronAliases(unit, value); err != nil {
+			return nil, err
 		}
 	}
 	if !c.validChars.MatchString(value) {
 		return nil, fmt.Errorf("invalid characters, got value: %s", value)
 	}
-	wildcard := fmt.Sprintf("%d-%d", c.min, c.max)
-	value = strings.NewReplacer("*", wildcard, "?", wildcard).Replace(value)
+	// #parseWildcard: only a whole list item (optionally with a step) stands
+	// for the full range.
+	items := strings.Split(value, ",")
+	for i, item := range items {
+		if item != "" && (item[0] == '*' || item[0] == '?') && (len(item) == 1 || item[1] == '/') {
+			items[i] = fmt.Sprintf("%d-%d%s", c.min, c.max, item[1:])
+		}
+	}
+	if strings.ContainsAny(strings.Join(items, ","), "*?") {
+		return nil, fmt.Errorf("invalid wildcard, got value: %s", value)
+	}
+	value = strings.Join(items, ",")
 
 	var stack []cronValue
 	for _, atom := range strings.Split(value, ",") {
@@ -312,10 +324,50 @@ func parseCronRepeat(unit cronUnit, val string, c cronConstraints) ([]int, cronV
 		if !strings.Contains(atoms[0], "-") {
 			atoms[0] = fmt.Sprintf("%s-%d", atoms[0], c.max)
 		}
-		step, ok := jsParseInt(atoms[1])
+		// JS `+atoms[1]`: only digits make a usable step. One too large for an
+		// int still counts (as Infinity does), and steps past the whole range.
+		step, ok := jsDigits(atoms[1])
+		if !ok && isDigits(atoms[1]) {
+			step, ok = math.MaxInt, true
+		}
 		return parseCronRange(unit, atoms[0], step, ok, c)
 	}
 	return parseCronRange(unit, val, 1, true, c)
+}
+
+// replaceCronAliases replaces the month or weekday names of a field with their
+// numbers. A name has to stand alone, or SUN6 would be read as 06, JANFEB as
+// 12 and MON/FRI as 1/5; only the L of the last weekday form (FRIL) can follow
+// one.
+func replaceCronAliases(unit cronUnit, value string) (string, error) {
+	aliases := monthAliases
+	if unit == unitDayOfWeek {
+		aliases = dayOfWeekAliases
+	}
+	var b strings.Builder
+	last := 0
+	for _, loc := range aliasPattern.FindAllStringIndex(value, -1) {
+		name := strings.ToLower(value[loc[0]:loc[1]])
+		n, ok := aliases[name]
+		if !ok {
+			return "", fmt.Errorf("cannot resolve alias %q", name)
+		}
+		rest := value[loc[1]:]
+		follows := rest != "" && isASCIIAlnum(rest[0]) &&
+			!((rest[0] == 'L' || rest[0] == 'l') && (len(rest) == 1 || !isASCIIAlnum(rest[1])))
+		if follows || (loc[0] > 0 && (isASCIIAlnum(value[loc[0]-1]) || value[loc[0]-1] == '/')) {
+			return "", fmt.Errorf("invalid alias, got value: %s", value)
+		}
+		b.WriteString(value[last:loc[0]])
+		b.WriteString(strconv.Itoa(n))
+		last = loc[1]
+	}
+	b.WriteString(value[last:])
+	return b.String(), nil
+}
+
+func isASCIIAlnum(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 // parseCronRange returns either an expanded range or a single value.
@@ -329,8 +381,12 @@ func parseCronRange(unit cronUnit, val string, step int, stepOK bool, c cronCons
 		}
 		return nil, cronValue{str: val, isStr: true}, nil
 	}
-	lo, okLo := jsParseInt(atoms[0])
-	hi, okHi := jsParseInt(atoms[1])
+	if len(atoms) > 2 {
+		return nil, cronValue{}, fmt.Errorf("invalid range: %s", val)
+	}
+	// Digits only: 3L is not 3, and an empty bound is not 0.
+	lo, okLo := jsDigits(atoms[0])
+	hi, okHi := jsDigits(atoms[1])
 	if !okLo || !okHi || lo < c.min || hi > c.max {
 		return nil, cronValue{}, fmt.Errorf("got range %s, expected range %d-%d", val, c.min, c.max)
 	}
@@ -347,6 +403,9 @@ func parseCronRange(unit cronUnit, val string, step int, stepOK bool, c cronCons
 	for i := lo; i <= hi; i += step {
 		if !containsInt(out, i) {
 			out = append(out, i)
+		}
+		if step > hi-i {
+			break
 		}
 	}
 	return out, cronValue{}, nil
@@ -378,7 +437,7 @@ func newCronField(unit cronUnit, values []cronValue, rawValue string) (cronField
 			if v.str == "L" {
 				f.hasLast = true
 			}
-			if !matchesConstraintChar(c, v.str) {
+			if !isValidCronChar(unit, v.str) {
 				return cronField{}, fmt.Errorf("got value %s, expected range %d-%d", v.str, c.min, c.max)
 			}
 		} else {
@@ -404,22 +463,14 @@ func hasConstraintChar(c cronConstraints, s string) bool {
 	return false
 }
 
-// matchesConstraintChar is validate()'s /^\d{0,2}<char>$/ test.
-func matchesConstraintChar(c cronConstraints, s string) bool {
-	for _, ch := range c.chars {
-		prefix, ok := strings.CutSuffix(s, ch)
-		if !ok || len(prefix) > 2 {
-			continue
-		}
-		digits := true
-		for _, r := range prefix {
-			if r < '0' || r > '9' {
-				digits = false
-			}
-		}
-		if digits {
-			return true
-		}
+// isValidCronChar is the field classes' isValidChar: L as a day of month, and
+// L or a weekday followed by L (5L, the last Friday) as a day of week.
+func isValidCronChar(unit cronUnit, s string) bool {
+	switch unit {
+	case unitDayOfMonth:
+		return s == "L"
+	case unitDayOfWeek:
+		return s == "L" || (len(s) == 2 && s[0] >= '0' && s[0] <= '7' && s[1] == 'L')
 	}
 	return false
 }
@@ -456,6 +507,26 @@ func jsParseInt(s string) (int, bool) {
 	return sign * n, true
 }
 
+// jsDigits reads a string of decimal digits and nothing else, as the cron
+// fields' range bounds and steps must be. It fails on a number too large for
+// an int, which no field accepts as a bound.
+func jsDigits(s string) (int, bool) {
+	if !isDigits(s) {
+		return 0, false
+	}
+	n, err := strconv.Atoi(s)
+	return n, err == nil
+}
+
+func isDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return s != ""
+}
+
 func containsInt(xs []int, v int) bool {
 	for _, x := range xs {
 		if x == v {
@@ -487,12 +558,12 @@ func (s *cronSchedule) next(after time.Time) (time.Time, error) {
 	}
 	for step := 1; step < cronLoopLimit; step++ {
 		w := d.wall()
-		if !s.matchDayOfMonth(w) {
-			d.applyAdd(unitDayOfMonth, hoursLength)
-			continue
-		}
 		if !s.month.has(w.month) {
 			d.applyAdd(unitMonth, hoursLength)
+			continue
+		}
+		if !s.matchDayOfMonth(w) {
+			d.applyAdd(unitDayOfMonth, hoursLength)
 			continue
 		}
 		if !s.matchHour(d) {
@@ -773,6 +844,13 @@ func (d *cronDate) add(unit cronUnit) {
 func (d *cronDate) applyAdd(unit cronUnit, hoursLength int) {
 	if unit == unitMonth || unit == unitDayOfMonth {
 		d.add(unit)
+		// The hours a DST change skipped belong to the day that was left.
+		d.dstStart, d.dstStartLandingHour = -1, -1
+		// The step lands on 00:00, or on the first hour that exists when a DST
+		// change skips midnight.
+		if hour := d.wall().hour; hoursLength != 24 && hour > 0 {
+			d.dstStart, d.dstStartLandingHour = 0, hour
+		}
 		return
 	}
 	previousHour := d.wall().hour
@@ -792,8 +870,10 @@ func (d *cronDate) applyAdd(unit cronUnit, hoursLength int) {
 	}
 }
 
-// isDstTransitionDay reports whether the UTC offset differs between the start
-// and the end (luxon endOf("day")) of the current local day.
+// isDstTransitionDay reports whether the UTC offset changes during the current
+// local day, including a change that repeats or skips midnight: the offset one
+// second before the start of the day against the offset at its end (luxon
+// endOf("day")).
 func (d *cronDate) isDstTransitionDay() bool {
 	start := newCronDate(d.ms, d.loc)
 	start.startOfDay()
@@ -801,5 +881,5 @@ func (d *cronDate) isDstTransitionDay() bool {
 	end.plusCalendar(0, 1)
 	end.startOfDay()
 	end.ms--
-	return start.offset() != end.offset()
+	return zoneOffsetAt(d.loc, start.ms-1000) != end.offset()
 }

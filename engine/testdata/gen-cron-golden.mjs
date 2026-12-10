@@ -48,6 +48,9 @@ const timezones = [
   "Australia/Lord_Howe", "Asia/Kolkata", "America/Santiago", "America/Havana",
   "America/St_Johns", "Pacific/Chatham", "Australia/Sydney",
   "America/Los_Angeles", "Pacific/Apia", "Asia/Tehran",
+  // More zones whose clocks change at midnight, so that the day starts at 01:00
+  // or has its first hour twice.
+  "America/Sao_Paulo", "Asia/Beirut", "America/Asuncion", "Atlantic/Azores",
 ];
 
 const fixedCrons = [
@@ -65,6 +68,33 @@ const fixedCrons = [
   "0 0 * * L", "0 0 * * 5#6", "0 0 * * 1-3#2", "0 0 32 * *", "0 0 0 * 13 *",
   "0 0 1,1 * *", "*/0 * * * *", "1-60 * * * *", "0 0 * * FOO", "a b c d e",
   "0 0 31 4 *", "0 0 31 4 1", "0 0 */2 * * *", "0 0 2/3 * * *",
+  // A day that starts after midnight, or whose first hour repeats.
+  "30 0 * * *", "0 0-1 * * *", "*/20 0 * * *", "0 0,12 * * *", "0 1 * * *",
+  "15 0 1 * *", "0 0 * * 0", "0 0 * * 6", "0 0 L * *", "59 23 * * *",
+  // A month or weekday name has to stand alone, in its own field.
+  "0 0 * * SUN6", "0 0 * JANFEB *", "0 0 * * MON/FRI", "0 0 * * 1/FRI",
+  "0 0 * * FRIL", "0 0 * * FRILL", "0 0 * * friL", "0 0 * * FRIl",
+  "0 0 * MON *", "0 0 * * JAN", "0 0 * JAN-MAR,DEC *", "0 0 * * MON-FRI,SUN",
+  "0 0 * * MON#2", "0 0 * * 5MON", "0 0 * * MON5", "0 0 * JAN/2 *",
+  // A wildcard is a whole list item, optionally with a step.
+  "1* * * * *", "*-5 * * * *", "5-* * * * *", "*/* * * * *", "*,5 * * * *",
+  "?/5 * * * *", "0 0 ? * ?", "** * * * *", "*5 * * * *", "5,*/20 * * * *",
+  "*/20,5 * * * *", "0 0 *L * *", "0 0 * * *L",
+  // Steps and range bounds are digits only, and a range has two bounds.
+  "*/ * * * *", "*/5-10 * * * *", "0 0 */2L * *", "5/-1 * * * *",
+  "*/05 * * * *", "0/0 * * * *", "1-5-9 * * * *", "0 0 3L-5 * *",
+  "0 0 1-3L * *", "-5 * * * *", "5- * * * *", "0 0 * * 1-5-6", "5-10/ * * * *",
+  "0 0 1-5/2-3 * *", "05-010 * * * *", `5-50/${"9".repeat(30)} * * * *`,
+  `0 0 * * 1-7/${"9".repeat(30)}`, `0 0 1-${"9".repeat(30)} * *`,
+  // L: the last day of the month, or the last of one weekday.
+  "0 0 * * 5L#2", "0 0 * * L#2", "0 0 5L * *", "0 0 15,L * *", "0 0 * * 8L",
+  "0 0 * * 12L", "0 0 * * 0L", "0 0 * * 7L", "0 0 LL * *", "0 0 * * 5L,1L",
+  "0 0 * * L5", "0 0 * * 1,5L", "0 0 L 2,4 *",
+  // A day of month has to fit in at least one of the months.
+  "0 0 31 4,6 *", "0 0 31 2,4 *", "0 0 30 2,4 *", "0 0 31 4,5 *",
+  "0 0 30,31 2 *", "0 0 31 4,6 1", "0 0 31 2,4,6,9,11 *", "0 0 30-31 2 *",
+  // 1024 characters at most.
+  `0${" ".repeat(1016)}* * * *`, `0${" ".repeat(1017)}* * * *`,
 ];
 
 function randomField(min, max, extras = []) {
@@ -96,6 +126,23 @@ function randomCron() {
   const minute = randomField(0, 59, ["0", "30", "0,30"]);
   const seconds = rand() < 0.4 ? [randomField(0, 59, ["0", "30"])] : [];
   return [...seconds, minute, ...fields].join(" ");
+}
+
+// A well-formed expression with one or two fields replaced by a random string of
+// field syntax, most of them invalid: the port has to reject what cron-parser
+// rejects, and read the rest the same way.
+const mutantTokens = [
+  "*", "?", "/", "-", ",", "L", "#", "0", "1", "2", "3", "5", "7", "9", "12",
+  "31", "JAN", "FEB", "MON", "FRI", "SUN", "jul", "sat",
+];
+function randomMutantCron() {
+  const fields = randomCron().split(" ");
+  for (let n = int(1, 2); n > 0; n--) {
+    let field = "";
+    for (let tokens = int(1, 5); tokens > 0; tokens--) field += pick(mutantTokens);
+    fields[int(0, fields.length - 1)] = field;
+  }
+  return fields.join(" ");
 }
 
 // Instants around each zone's offset changes (DST) in [FROM, SETTLED), plus noise.
@@ -157,7 +204,7 @@ for (const cron of fixedCrons) {
 }
 for (const tz of ["local", "Local", "", "Not/AZone"]) add("0 * * * *", tz, Date.UTC(2026, 0, 1));
 while (cases.length < count) {
-  const cron = randomCron();
+  const cron = rand() < 0.2 ? randomMutantCron() : randomCron();
   const tz = pick(timezones);
   let after = randomAfter(tz);
   const next = add(cron, tz, after);
