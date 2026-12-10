@@ -7,6 +7,8 @@
 // Schedule For + Deadline, Version). config/context/idempotencyKey are
 // intentionally omitted (the server defaults config to {}).
 
+import { isValidStringifiedJSON } from "./workflowUtils";
+
 window.app = window.app || {};
 window.app.modals = window.app.modals || {};
 
@@ -323,16 +325,4 @@ function workflowRunCreateModal(opts) {
     );
 
     return modal;
-}
-
-function isValidStringifiedJSON(val) {
-    if (val === "") {
-        return true;
-    }
-    try {
-        JSON.parse(val);
-        return true;
-    } catch (_) {
-        return false;
-    }
 }

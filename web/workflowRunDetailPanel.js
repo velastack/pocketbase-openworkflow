@@ -27,6 +27,7 @@ window.app.modals = window.app.modals || {};
  * @param {string}   opts.runId
  * @param {Function} [opts.onnavigate]    function(runId) {}  // parent/child link
  * @param {Function} [opts.oncancel]      function(run) {}     // after a successful cancel
+ * @param {Function} [opts.onschedule]    function(scheduleId) {} // link to the run's schedule
  * @param {Function} [opts.onafterclose]  function(el) {}
  */
 window.app.modals.openWorkflowRunDetail = function(opts = {}) {
@@ -186,6 +187,24 @@ function workflowRunDetailModal(opts) {
             metaItem("Finished", fmtDate(run.finishedAt)),
             metaItem("Available", fmtDate(run.availableAt)),
             metaItem("Deadline", fmtDate(run.deadlineAt)),
+            run.workflowScheduleId
+                ? t.div(
+                    { className: "ow-meta-item" },
+                    t.span({ className: "ow-meta-label" }, "Schedule"),
+                    t.button(
+                        {
+                            type: "button",
+                            className: "btn sm transparent ow-run-link",
+                            onclick: async () => {
+                                // close first: the panel is bound to the runs page
+                                await app.modals.close(modal, true);
+                                opts.onschedule?.(run.workflowScheduleId);
+                            },
+                        },
+                        t.span({ className: "txt-mono" }, run.workflowScheduleId),
+                    ),
+                )
+                : null,
             () =>
                 data.parentRunId
                     ? t.div(
